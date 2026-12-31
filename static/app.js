@@ -91,6 +91,10 @@ function renderJobs() {
                     <i class="fa-solid fa-display"></i>
                     <span>Dest: ${job.dest_dir}</span>
                 </div>
+                <div class="detail-item">
+                    <i class="fa-solid fa-sliders"></i>
+                    <span>${(job.target_width > 0 && job.target_height > 0) ? `${job.target_width}×${job.target_height}` : 'Original'} · Q${job.jpeg_quality ?? 85} · Bright ${job.image_brightness ?? 1.0} · Vig ${job.vignette_strength ?? 0.0}</span>
+                </div>
             </div>
             
             ${job.last_message ? `
@@ -109,6 +113,15 @@ function openModal() {
     document.getElementById('config-form').reset();
     document.getElementById('job-id').value = '';
     document.getElementById('modal-title').textContent = 'New Configuration';
+    document.getElementById('job-num').value = 30;
+    document.getElementById('job-time').value = '02:00';
+    document.getElementById('job-target-width').value = 1920;
+    document.getElementById('job-target-height').value = 1200;
+    document.getElementById('job-jpeg-quality').value = 85;
+    document.getElementById('job-image-brightness').value = 1.0;
+    document.getElementById('job-vignette').value = 0.0;
+    document.getElementById('job-blur').value = 5;
+    document.getElementById('job-bg-brightness').value = 0.75;
     document.getElementById('test-result').style.display = 'none';
     
     const apiGroup = document.getElementById('api-key-group');
@@ -134,6 +147,13 @@ function editJob(id) {
     document.getElementById('job-dest').value = job.dest_dir;
     document.getElementById('job-num').value = job.num_images;
     document.getElementById('job-time').value = job.sync_time || '02:00';
+    document.getElementById('job-target-width').value = job.target_width ?? 1920;
+    document.getElementById('job-target-height').value = job.target_height ?? 1200;
+    document.getElementById('job-jpeg-quality').value = job.jpeg_quality ?? 85;
+    document.getElementById('job-image-brightness').value = job.image_brightness ?? 1.0;
+    document.getElementById('job-vignette').value = job.vignette_strength ?? 0.0;
+    document.getElementById('job-blur').value = job.blur_factor ?? 5;
+    document.getElementById('job-bg-brightness').value = job.background_brightness ?? 0.75;
     document.getElementById('test-result').style.display = 'none';
     
     const apiGroup = document.getElementById('api-key-group');
@@ -155,7 +175,14 @@ async function saveJob(e) {
         api_key: document.getElementById('job-api-key').value,
         dest_dir: document.getElementById('job-dest').value,
         num_images: parseInt(document.getElementById('job-num').value),
-        sync_time: document.getElementById('job-time').value
+        sync_time: document.getElementById('job-time').value,
+        target_width: parseInt(document.getElementById('job-target-width').value),
+        target_height: parseInt(document.getElementById('job-target-height').value),
+        jpeg_quality: parseInt(document.getElementById('job-jpeg-quality').value),
+        image_brightness: parseFloat(document.getElementById('job-image-brightness').value),
+        vignette_strength: parseFloat(document.getElementById('job-vignette').value),
+        blur_factor: parseFloat(document.getElementById('job-blur').value),
+        background_brightness: parseFloat(document.getElementById('job-bg-brightness').value)
     };
     
     try {

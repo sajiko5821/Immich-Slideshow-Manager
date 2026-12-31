@@ -130,7 +130,33 @@ def clear_directory(directory_path):
             logger.warning(f"Failed to delete {file_path}: {e}")
     logger.debug(f"Removed {removed_count} existing files from {directory_path}.")
 
-def process_image(source_path, output_path, target_width=16, target_height=10, blur_factor=5, background_brightness=0.75):
+def _apply_vignette(image, strength):
+    """Apply a smooth radial darkening vignette (strength in 0.0..1.0)."""
+    if strength <= 0.0:
+        return image
+    strength = max(0.0, min(1.0, float(strength)))
+    w, h = image.size
+    grad = Image.radial_gradient('L')
+    min_alpha = int(round(255 * (1.0 - strength)))
+    # radial_gradient is 0 at center, 255 at corners; invert & map to [255..min_alpha]
+    lut = [int(round(255 - (i / 255.0) * (255 - min_alpha))) for i in range(256)]
+    mask = grad.point(lut).resize((w, h), Image.Resampling.BILINEAR)
+    dark = Image.new('RGB', (w, h), (0, 0, 0))
+    return Image.composite(image, dark, mask)
+
+
+def process_image(
+    source_path,
+    output_path,
+    target_width=1920,
+    target_height=1200,
+    blur_factor=5,
+    background_brightness=0.75,
+    image_brightness=1.0,
+    vignette_strength=0.0,
+    jpeg_quality=85,
+):
+    """Crop/pad, optionally resize, apply brightness/blur/vignette, and save as JPEG."""
     try:
         image = Image.open(source_path)
 
@@ -154,27 +180,43 @@ def process_image(source_path, output_path, target_width=16, target_height=10, b
                 logger.debug(f"Applied EXIF orientation rotation ({orientation_val}) for image.")
 
         width, height = image.size
-        
-        if width > height:
-            target_ratio = target_width / target_height
-            current_ratio = width / height
+        has_target_res = target_width > 0 and target_height > 0
+        ratio_w = target_width if has_target_res else 16
+        ratio_h = target_height if has_target_res else 10
+        target_ratio = ratio_w / ratio_h
 
+        if width > height:
+            current_ratio = width / height
             if current_ratio > target_ratio:
                 new_width = int(height * target_ratio)
                 left_margin = (width - new_width) // 2
                 right_margin = width - left_margin
                 image = image.crop((left_margin, 0, right_margin, height))
+            elif current_ratio < target_ratio:
+                new_height = int(width / target_ratio)
+                top_margin = (height - new_height) // 2
+                bottom_margin = height - top_margin
+                image = image.crop((0, top_margin, width, bottom_margin))
 
-        if width <= height:
-            canvas_width = int(height * target_width / target_height)
+            if has_target_res and (image.width > target_width or image.height > target_height):
+                image = image.resize((target_width, target_height), Image.Resampling.LANCZOS)
+            result = image
+        else:
+            if has_target_res and height > target_height:
+                new_w = max(1, int(width * (target_height / height)))
+                image = image.resize((new_w, target_height), Image.Resampling.LANCZOS)
+                width, height = image.size
+
+            canvas_width = int(height * target_ratio)
             canvas_height = height
             bg_width = canvas_width
-            bg_height = int(canvas_width * height / width)
+            bg_height = max(1, int(canvas_width * height / width))
 
-            background_image = image.resize((bg_width, bg_height))
-            blurred_image = background_image.filter(ImageFilter.GaussianBlur(blur_factor))
+            background_image = image.resize((bg_width, bg_height), Image.Resampling.LANCZOS)
+            if blur_factor > 0:
+                background_image = background_image.filter(ImageFilter.GaussianBlur(blur_factor))
 
-            enhancer = ImageEnhance.Brightness(blurred_image)
+            enhancer = ImageEnhance.Brightness(background_image)
             darkened_background = enhancer.enhance(background_brightness)
 
             canvas = Image.new("RGB", (canvas_width, canvas_height))
@@ -182,10 +224,16 @@ def process_image(source_path, output_path, target_width=16, target_height=10, b
 
             offset = ((canvas_width - width) // 2, 0)
             canvas.paste(image, offset)
+            result = canvas
 
-            canvas.save(output_path, 'JPEG', quality=95)
-        else:
-            image.save(output_path, 'JPEG', quality=95)
+        if abs(float(image_brightness) - 1.0) > 1e-3:
+            result = ImageEnhance.Brightness(result).enhance(float(image_brightness))
+
+        if float(vignette_strength) > 0.0:
+            result = _apply_vignette(result, vignette_strength)
+
+        quality = max(50, min(100, int(jpeg_quality)))
+        result.save(output_path, 'JPEG', quality=quality, optimize=True)
             
     except Exception as e:
         logger.error(f"Error processing image {source_path}: {e}")
@@ -220,10 +268,13 @@ def process_job(job):
         logger.error(err_msg)
         raise ValueError(err_msg)
 
-    target_w = 16
-    target_h = 10
-    blur_f = 5
-    bg_bright = 0.75
+    target_w = int(job.get('target_width', 1920))
+    target_h = int(job.get('target_height', 1200))
+    blur_f = float(job.get('blur_factor', 5))
+    bg_bright = float(job.get('background_brightness', 0.75))
+    img_bright = float(job.get('image_brightness', 1.0))
+    vignette = float(job.get('vignette_strength', 0.0))
+    jpeg_q = int(job.get('jpeg_quality', 85))
 
     all_ids, corrected_url = fetch_album_assets(immich_url, api_key)
     
@@ -268,7 +319,10 @@ def process_job(job):
                     target_width=target_w, 
                     target_height=target_h, 
                     blur_factor=blur_f, 
-                    background_brightness=bg_bright
+                    background_brightness=bg_bright,
+                    image_brightness=img_bright,
+                    vignette_strength=vignette,
+                    jpeg_quality=jpeg_q,
                 )
                 processed_count += 1
             except Exception as e:

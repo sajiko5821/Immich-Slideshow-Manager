@@ -147,6 +147,40 @@ def get_settings():
         'env_api_key': bool(os.environ.get('IMMICH_API_KEY'))
     })
 
+def _parse_job_fields(job_data, existing=None):
+    """Extract and validate per-job fields including image processing settings."""
+    base = existing or {}
+
+    def _num(key, default, cast, min_val=None, max_val=None):
+        raw = job_data.get(key, base.get(key, default))
+        try:
+            val = cast(default if raw in (None, '') else raw)
+        except (TypeError, ValueError):
+            val = default
+        if min_val is not None:
+            val = max(min_val, val)
+        if max_val is not None:
+            val = min(max_val, val)
+        return val
+
+    api_key = job_data.get('api_key') or base.get('api_key', '')
+    return {
+        'name': job_data.get('name', base.get('name', 'New Job')),
+        'immich_url': job_data.get('immich_url', base.get('immich_url', '')),
+        'api_key': api_key,
+        'dest_dir': job_data.get('dest_dir', base.get('dest_dir', '')),
+        'num_images': _num('num_images', 30, int, 1, 500),
+        'sync_time': job_data.get('sync_time', base.get('sync_time', '02:00')),
+        'target_width': _num('target_width', 1920, int, 0, 7680),
+        'target_height': _num('target_height', 1200, int, 0, 4320),
+        'jpeg_quality': _num('jpeg_quality', 85, int, 50, 100),
+        'blur_factor': _num('blur_factor', 5, float, 0, 50),
+        'background_brightness': _num('background_brightness', 0.75, float, 0.0, 1.0),
+        'image_brightness': _num('image_brightness', 1.0, float, 0.1, 1.5),
+        'vignette_strength': _num('vignette_strength', 0.0, float, 0.0, 1.0),
+    }
+
+
 @app.route('/api/jobs', methods=['GET', 'POST'])
 def handle_jobs():
     global config
@@ -170,17 +204,9 @@ def handle_jobs():
         return jsonify(jobs_with_status)
     
     if request.method == 'POST':
-        job_data = request.json
+        job_data = request.json or {}
         new_id = 1 if not config['jobs'] else max(j['id'] for j in config['jobs']) + 1
-        new_job = {
-            'id': new_id,
-            'name': job_data.get('name', 'New Job'),
-            'immich_url': job_data.get('immich_url', ''),
-            'api_key': job_data.get('api_key', ''),
-            'dest_dir': job_data.get('dest_dir', ''),
-            'num_images': int(job_data.get('num_images', 30)),
-            'sync_time': job_data.get('sync_time', '02:00')
-        }
+        new_job = {'id': new_id, **_parse_job_fields(job_data)}
         config['jobs'].append(new_job)
         save_config(config)
         schedule_job(new_job)
@@ -200,18 +226,10 @@ def manage_job(job_id):
         return jsonify({'success': True})
         
     if request.method == 'PUT':
-        job_data = request.json
+        job_data = request.json or {}
         for job in config['jobs']:
             if job['id'] == job_id:
-                api_key = job_data.get('api_key') or job.get('api_key', '')
-                job.update({
-                    'name': job_data.get('name', job['name']),
-                    'immich_url': job_data.get('immich_url', job['immich_url']),
-                    'api_key': api_key,
-                    'dest_dir': job_data.get('dest_dir', job['dest_dir']),
-                    'num_images': int(job_data.get('num_images', job['num_images'])),
-                    'sync_time': job_data.get('sync_time', job.get('sync_time', '02:00'))
-                })
+                job.update(_parse_job_fields(job_data, existing=job))
                 save_config(config)
                 schedule_job(job)
                 logger.info(f"Updated configuration for job '{job['name']}' (ID: {job_id}).")
